@@ -92,9 +92,3 @@ Kalau model tidak ada, backend tetap start tapi prediksi `unavailable`.
 - [`docs/iot-spec.md`](docs/iot-spec.md) — spesifikasi firmware ESP32
 - Swagger UI: `http://127.0.0.1:8000/docs`
 
-## Kontributor
-
-- Backend + deployment: @angel
-- ML: [tim ML]
-- Frontend: [tim FE]
-- IoT: [tim IoT]
