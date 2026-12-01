@@ -6,3 +6,6 @@ venv/
 *.db
 *.sqlite3
 ml/model.joblib
+
+# Docker
+mosquitto/data/
