@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+paho-mqtt
+pandas
+joblib
+scikit-learn==1.6.1

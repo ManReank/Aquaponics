@@ -1,0 +1,8 @@
+Tolong kirimkan script atau notebook yang digunakan untuk:
+1. Membaca dataset.
+2. Membersihkan dan melakukan preprocessing data.
+3. Melakukan agregasi median per timestamp.
+4. Membentuk fitur `water_temp_lag_1`, `water_temp_lag_2`, `water_pH_lag_1`, dan `water_pH_lag_2`.
+5. Membagi dataset menjadi training dan testing.
+
+Aku perlu memastikan preprocessing saat inference di backend sama dengan preprocessing saat training.
