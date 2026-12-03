@@ -25,5 +25,15 @@ services:
       - mosquitto
     restart: unless-stopped
 
+  frontend:
+    build: ./frontend
+    environment:
+      - API_URL=http://backend:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
 volumes:
   mosquitto_data:
