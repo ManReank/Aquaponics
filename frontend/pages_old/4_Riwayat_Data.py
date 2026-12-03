@@ -1,8 +1,12 @@
 
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta, date
 import math
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from utils.api import api_get, utc_to_wib
 
 
 # ==========================================
@@ -17,7 +21,7 @@ st.set_page_config(
 
 
 # ==========================================
-# CUSTOM STYLE - AQUA SMART LIGHT THEME
+# CUSTOM STYLE
 # ==========================================
 
 st.markdown("""
@@ -56,52 +60,64 @@ h1, h2, h3 {
 
 
 # ==========================================
-# DUMMY DATA SEMENTARA
+# AMBIL DATA REST API
 # ==========================================
 
-def get_history_data():
+history_data, history_error = api_get(
+    "/api/v1/telemetry/history",
+    params={"limit": 500}
+)
 
-    records = []
+if isinstance(history_data, list):
 
-    now = datetime.now()
+    df = pd.DataFrame(history_data)
 
-    for i in range(50):
+else:
 
-        waktu = now - timedelta(minutes=5 * i)
-
-        suhu = round(
-            27.5 + (0.4 * math.sin(i * 0.7)),
-            1
-        )
-
-        ketinggian = round(
-            25 + (0.8 * math.sin(i * 0.5)),
-            1
-        )
-
-        ph = round(
-            6.8 + (0.15 * math.sin(i * 0.4)),
-            2
-        )
-
-        records.append({
-            "id": i + 1,
-            "device_id": "ESP32-AQ01",
-            "timestamp": waktu,
-            "suhu_air": suhu,
-            "ketinggian_air": ketinggian,
-            "ph_air": ph,
-            "status": "Simulasi"
-        })
-
-    return pd.DataFrame(records)
+    df = pd.DataFrame()
 
 
 # ==========================================
-# AMBIL DATA
+# NORMALISASI DATA
 # ==========================================
 
-df = get_history_data()
+required_columns = [
+    "id",
+    "device_id",
+    "timestamp",
+    "water_temp",
+    "water_pH",
+    "water_level"
+]
+
+for column in required_columns:
+    if column not in df.columns:
+        df[column] = None
+
+
+if not df.empty:
+
+    # Konversi UTC menjadi WIB
+    df["timestamp"] = pd.to_datetime(
+        df["timestamp"],
+        utc=True,
+        errors="coerce"
+    ).dt.tz_convert("Asia/Jakarta")
+
+    # Konversi nilai sensor menjadi numerik
+    numeric_columns = [
+        "water_temp",
+        "water_pH",
+        "water_level"
+    ]
+
+    for column in numeric_columns:
+        df[column] = pd.to_numeric(
+            df[column],
+            errors="coerce"
+        )
+
+    df = df.dropna(subset=["timestamp"])
 
 
 # ==========================================
@@ -140,14 +156,16 @@ col1, col2 = st.columns([2, 1])
 
 with col1:
 
-    st.warning(
-        "MODE DEMO: Data yang ditampilkan masih berupa dummy "
-        "dan belum diambil dari database atau FastAPI."
-    )
+    if history_error:
+        st.warning(history_error)
+    else:
+        st.success(
+            "Data berhasil diambil dari REST API."
+        )
 
 with col2:
 
-    st.info("Sumber Data: Simulasi Lokal")
+    st.info("Sumber Data: FastAPI REST API")
 
 
 # ==========================================
@@ -157,6 +175,12 @@ with col2:
 st.subheader("🔎 Filter Riwayat Data")
 
 filter1, filter2, filter3 = st.columns([2, 2, 2])
+
+today_wib = datetime.now(
+    ZoneInfo("Asia/Jakarta")
+).date()
+
+default_start = today_wib - timedelta(days=7)
 
 with filter1:
 
@@ -169,10 +193,7 @@ with filter2:
 
     date_range = st.date_input(
         "Periode Pengukuran",
-        value=(
-            (datetime.now() - timedelta(days=7)).date(),
-            date.today()
-        )
+        value=(default_start, today_wib)
     )
 
 with filter3:
@@ -189,57 +210,55 @@ with filter3:
 
 
 # ==========================================
-# FILTER STATUS
-# ==========================================
-
-status_filter = st.radio(
-    "Kategori Data",
-    [
-        "Semua Data",
-        "Data Dummy"
-    ],
-    horizontal=True
-)
-
-
-# ==========================================
 # PROSES FILTER
 # ==========================================
 
 filtered_df = df.copy()
 
-if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+if (
+    not filtered_df.empty
+    and isinstance(date_range, (tuple, list))
+    and len(date_range) == 2
+):
 
     start_date, end_date = date_range
 
     if start_date and end_date:
 
         filtered_df = filtered_df[
-            (filtered_df["timestamp"].dt.date >= start_date) &
-            (filtered_df["timestamp"].dt.date <= end_date)
+            (
+                filtered_df["timestamp"].dt.date
+                >= start_date
+            )
+            &
+            (
+                filtered_df["timestamp"].dt.date
+                <= end_date
+            )
         ]
 
-if keyword:
 
-    keyword = keyword.lower()
+if keyword and not filtered_df.empty:
+
+    keyword_lower = keyword.lower()
 
     filtered_df = filtered_df[
         filtered_df.apply(
             lambda row: (
-                keyword in str(row["device_id"]).lower()
-                or keyword in str(row["timestamp"]).lower()
-                or keyword in str(row["status"]).lower()
+                keyword_lower in str(row["device_id"]).lower()
+                or keyword_lower in str(row["timestamp"]).lower()
             ),
             axis=1
         )
     ]
 
+
 if parameter != "Semua Parameter":
 
     parameter_columns = {
-        "Suhu Air": "suhu_air",
-        "Ketinggian Air": "ketinggian_air",
-        "pH Air": "ph_air"
+        "Suhu Air": "water_temp",
+        "Ketinggian Air": "water_level",
+        "pH Air": "water_pH"
     }
 
     selected_column = parameter_columns[parameter]
@@ -259,49 +278,52 @@ st.subheader("📊 Ringkasan Riwayat")
 
 total_data = len(filtered_df)
 
-avg_suhu = (
-    filtered_df["suhu_air"].mean()
-    if total_data else 0
+avg_temp = (
+    filtered_df["water_temp"].mean()
+    if total_data else None
 )
 
 avg_ph = (
-    filtered_df["ph_air"].mean()
-    if total_data else 0
+    filtered_df["water_pH"].mean()
+    if total_data else None
 )
 
-avg_air = (
-    filtered_df["ketinggian_air"].mean()
-    if total_data else 0
+avg_level = (
+    filtered_df["water_level"].mean()
+    if total_data else None
 )
+
 
 col1, col2, col3, col4 = st.columns(4)
 
 with col1:
-
     st.metric(
         "Total Data",
-        f"{total_data}"
+        total_data
     )
 
 with col2:
-
     st.metric(
         "Rata-rata Suhu",
-        f"{avg_suhu:.2f} °C"
+        f"{avg_temp:.2f} °C"
+        if pd.notna(avg_temp)
+        else "-"
     )
 
 with col3:
-
     st.metric(
         "Rata-rata pH",
         f"{avg_ph:.2f}"
+        if pd.notna(avg_ph)
+        else "-"
     )
 
 with col4:
-
     st.metric(
         "Rata-rata Ketinggian",
-        f"{avg_air:.2f} cm"
+        f"{avg_level:.2f} cm"
+        if pd.notna(avg_level)
+        else "-"
     )
 
 
@@ -330,7 +352,9 @@ if not filtered_df.empty:
 
             st.metric(
                 "Pembacaan Terbaru",
-                f"{latest['suhu_air']:.1f} °C"
+                f"{latest['water_temp']:.1f} °C"
+                if pd.notna(latest["water_temp"])
+                else "-"
             )
 
     with col2:
@@ -341,7 +365,9 @@ if not filtered_df.empty:
 
             st.metric(
                 "Pembacaan Terbaru",
-                f"{latest['ketinggian_air']:.1f} cm"
+                f"{latest['water_level']:.1f} cm"
+                if pd.notna(latest["water_level"])
+                else "-"
             )
 
     with col3:
@@ -352,12 +378,16 @@ if not filtered_df.empty:
 
             st.metric(
                 "Pembacaan Terbaru",
-                f"{latest['ph_air']:.2f}"
+                f"{latest['water_pH']:.2f}"
+                if pd.notna(latest["water_pH"])
+                else "-"
             )
 
 else:
 
-    st.info("Tidak ada data pada periode yang dipilih.")
+    st.info(
+        "Tidak ada data pada periode yang dipilih."
+    )
 
 
 # ==========================================
@@ -372,9 +402,6 @@ st.caption(
     "Daftar rekaman pembacaan sensor berdasarkan periode yang dipilih."
 )
 
-
-# Pagination sederhana
-
 items_per_page = 10
 
 total_pages = max(
@@ -387,6 +414,9 @@ if "history_page" not in st.session_state:
 
 if st.session_state.history_page > total_pages:
     st.session_state.history_page = total_pages
+
+if st.session_state.history_page < 1:
+    st.session_state.history_page = 1
 
 
 col1, col2 = st.columns([3, 1])
@@ -421,19 +451,17 @@ if not page_df.empty:
 
     display_df = pd.DataFrame({
 
-        "Waktu": page_df["timestamp"].dt.strftime(
+        "Waktu (WIB)": page_df["timestamp"].dt.strftime(
             "%d-%m-%Y %H:%M:%S"
         ),
 
         "Sensor Node": page_df["device_id"],
 
-        "Suhu Air (°C)": page_df["suhu_air"],
+        "Suhu Air (°C)": page_df["water_temp"],
 
-        "Ketinggian Air (cm)": page_df["ketinggian_air"],
+        "Ketinggian Air (cm)": page_df["water_level"],
 
-        "pH Air": page_df["ph_air"],
-
-        "Status": page_df["status"]
+        "pH Air": page_df["water_pH"]
 
     })
 
@@ -445,7 +473,9 @@ if not page_df.empty:
 
 else:
 
-    st.info("Belum ada rekaman pengukuran untuk ditampilkan.")
+    st.info(
+        "Belum ada rekaman pengukuran untuk ditampilkan."
+    )
 
 
 # ==========================================
@@ -458,16 +488,24 @@ st.subheader("📥 Ekspor Data")
 
 if not filtered_df.empty:
 
-    export_df = filtered_df.drop(
-        columns=["status"],
-        errors="ignore"
-    ).copy()
+    export_df = filtered_df.copy()
 
     export_df["timestamp"] = (
         export_df["timestamp"].dt.strftime(
             "%Y-%m-%d %H:%M:%S"
         )
     )
+
+    export_df = export_df[
+        [
+            "id",
+            "device_id",
+            "timestamp",
+            "water_temp",
+            "water_pH",
+            "water_level"
+        ]
+    ]
 
     csv_data = export_df.to_csv(
         index=False
@@ -483,7 +521,9 @@ if not filtered_df.empty:
 
 else:
 
-    st.warning("Tidak ada data untuk diekspor.")
+    st.warning(
+        "Tidak ada data untuk diekspor."
+    )
 
 
 # ==========================================
